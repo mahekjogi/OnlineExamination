@@ -1,5 +1,6 @@
 
 import { useState, type FormEvent } from "react";
+import { useAddSubject } from "../../hooks/subjects/useAddSubject";
 
 interface Props {
     onAdd: () => void;
@@ -9,13 +10,13 @@ function AddSubject({ onAdd }: Props) {
     const [name, setName] = useState("");
     const [description, setDescription] = useState("");
     const [message, setMessage] = useState("");
-    const [loading, setLoading] = useState(false);
 
-    // Allows names like C#, C++, C Programming and Math 101.
-    // The name must start with a letter.
+    const addSubjectMutation = useAddSubject();
+
+    // Subject name validation
     const nameRegex = /^[\p{L}][\p{L}\p{N}\s&().+#-]*$/u;
 
-    const handleAdd = async (e: FormEvent<HTMLFormElement>) => {
+    const handleAdd = (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         setMessage("");
 
@@ -33,53 +34,29 @@ function AddSubject({ onAdd }: Props) {
             return;
         }
 
-        const token = localStorage.getItem("access_token");
+        addSubjectMutation.mutate(
+            {
+                subject_name: trimmedName,
+                description: description.trim()
+            },
+            {
+                onSuccess: () => {
+                    setMessage("Subject added successfully!");
+                    setName("");
+                    setDescription("");
+                    onAdd();
+                },
+                onError: (error) => {
+                    console.error("Add subject error:", error);
 
-        if (!token) {
-            setMessage("Please login first.");
-            return;
-        }
-
-        try {
-            setLoading(true);
-
-            const response = await fetch(
-                "http://127.0.0.1:5000/api/subjects/",
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        Authorization: `Bearer ${token}`
-                    },
-                    body: JSON.stringify({
-                        subject_name: trimmedName,
-                        description: description.trim()
-                    })
+                    setMessage(
+                        error instanceof Error
+                            ? error.message
+                            : "Server is not responding."
+                    );
                 }
-            );
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(data.message || "Unable to add subject");
             }
-
-            setMessage("Subject added successfully!");
-            setName("");
-            setDescription("");
-
-            onAdd();
-        } catch (error) {
-            console.error("Add subject error:", error);
-
-            setMessage(
-                error instanceof Error
-                    ? error.message
-                    : "Server is not responding."
-            );
-        } finally {
-            setLoading(false);
-        }
+        );
     };
 
     return (
@@ -129,10 +106,10 @@ function AddSubject({ onAdd }: Props) {
 
             <button
                 type="submit"
-                disabled={loading}
+                disabled={addSubjectMutation.isPending}
                 className="rounded-lg bg-blue-600 px-6 py-3 text-white disabled:opacity-50"
             >
-                {loading ? "Adding..." : "Add Subject"}
+                {addSubjectMutation.isPending ? "Adding..." : "Add Subject"}
             </button>
 
             {message && (

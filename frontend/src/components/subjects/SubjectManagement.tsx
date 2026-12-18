@@ -1,6 +1,10 @@
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { useAuth } from "../../context/AuthContext";
+
+import { useSubjects } from "../../hooks/subjects/useSubjects";
+import { useSubjectStatus } from "../../hooks/subjects/useSubjectStatus";
+import { useRestoreSubject } from "../../hooks/subjects/useRestoreSubject";
 
 import AddSubject from "./AddSubject";
 import UpdateSubject from "./UpdateSubject";
@@ -18,11 +22,9 @@ interface Subject {
 function SubjectManagement() {
     const { hasPermission } = useAuth();
 
-    const [subjects, setSubjects] = useState<Subject[]>([]);
-    const [deletedSubjects, setDeletedSubjects] = useState<Subject[]>([]);
     const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
     const [message, setMessage] = useState("");
-    const [loading, setLoading] = useState(true);
+
     const [statusLoadingId, setStatusLoadingId] = useState<number | null>(null);
     const [restoreLoadingId, setRestoreLoadingId] = useState<number | null>(null);
 
@@ -31,219 +33,80 @@ function SubjectManagement() {
     const canUpdate = hasPermission("subjects.update");
     const canDelete = hasPermission("subjects.delete");
 
-    const getToken = () => localStorage.getItem("access_token");
+    // Fetch subjects using TanStack Query
+    const {
+        subjects,
+        deletedSubjects,
+        loading,
+        error,
+    } = useSubjects(canView);
 
-    const getSubjects = useCallback(async () => {
-        if (!canView) {
-            setSubjects([]);
-            setLoading(false);
-            return;
-        }
+    // Status mutation
+    const statusMutation = useSubjectStatus();
 
-        try {
-            setLoading(true);
+    // Restore mutation
+    const restoreMutation = useRestoreSubject();
 
-            const token = getToken();
-
-            if (!token) {
-                setMessage("Please login first.");
-                return;
-            }
-
-            const response = await fetch(
-                "http://127.0.0.1:5000/api/subjects/",
-                {
-                    method: "GET",
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                        "Content-Type": "application/json"
-                    }
-                }
-            );
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(data.message || "Unable to load subjects");
-            }
-
-            const subjectList = Array.isArray(data.subjects)
-                ? data.subjects
-                : Array.isArray(data)
-                    ? data
-                    : [];
-
-            setSubjects(
-                subjectList.map((subject: Subject) => ({
-                    ...subject,
-                    name: subject.name || subject.subject_name || ""
-                }))
-            );
-
-            setMessage("");
-        } catch (error) {
-            setMessage(
-                error instanceof Error
-                    ? error.message
-                    : "Unable to load subjects"
-            );
-        } finally {
-            setLoading(false);
-        }
-    }, [canView]);
-
-    const getDeletedSubjects = useCallback(async () => {
-        if (!canView || !canUpdate) {
-            setDeletedSubjects([]);
-            return;
-        }
-
-        try {
-            const token = getToken();
-
-            if (!token) {
-                return;
-            }
-
-            const response = await fetch(
-                "http://127.0.0.1:5000/api/subjects/deleted",
-                {
-                    method: "GET",
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                        "Content-Type": "application/json"
-                    }
-                }
-            );
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(
-                    data.message || "Unable to load deleted subjects"
-                );
-            }
-
-            const deletedList = Array.isArray(data.subjects)
-                ? data.subjects
-                : [];
-
-            setDeletedSubjects(
-                deletedList.map((subject: Subject) => ({
-                    ...subject,
-                    name: subject.name || subject.subject_name || ""
-                }))
-            );
-        } catch (error) {
-            setMessage(
-                error instanceof Error
-                    ? error.message
-                    : "Unable to load deleted subjects"
-            );
-        }
-    }, [canView, canUpdate]);
-
-    const refreshSubjects = useCallback(async () => {
-        await Promise.all([
-            getSubjects(),
-            getDeletedSubjects()
-        ]);
-    }, [getSubjects, getDeletedSubjects]);
-
-    useEffect(() => {
-        refreshSubjects();
-    }, [refreshSubjects]);
-
-    const handleAdd = async () => {
+    const handleAdd = () => {
         setMessage("Subject added successfully!");
-        await refreshSubjects();
     };
 
-    const handleUpdate = async () => {
+    const handleUpdate = () => {
         setEditingSubject(null);
         setMessage("Subject updated successfully!");
-        await refreshSubjects();
     };
 
-    const handleDelete = async () => {
+    const handleDelete = () => {
         setMessage("Subject deleted successfully!");
-        await refreshSubjects();
     };
 
-    const handleStatusChange = async (subject: Subject) => {
+    // Activate / Deactivate subject
+    const handleStatusChange = (subject: Subject) => {
         if (!canUpdate) {
             setMessage("You do not have permission to update subjects.");
             return;
         }
 
-        if (statusLoadingId !== null) {
+        if (statusMutation.isPending) {
             return;
         }
 
         const newStatus = !subject.is_active;
 
-        try {
-            const token = getToken();
+        setStatusLoadingId(subject.id);
+        setMessage("");
 
-            if (!token) {
-                setMessage("Please login first.");
-                return;
+        statusMutation.mutate(
+            {
+                id: subject.id,
+                is_active: newStatus,
+            },
+            {
+                onSuccess: () => {
+                    setMessage(
+                        newStatus
+                            ? "Subject activated successfully!"
+                            : "Subject deactivated successfully!"
+                    );
+                },
+                onError: (error) => {
+                    console.error("Subject status error:", error);
+
+                    setMessage(
+                        error instanceof Error
+                            ? error.message
+                            : "Unable to update subject status"
+                    );
+                },
+                onSettled: () => {
+                    setStatusLoadingId(null);
+                },
             }
-
-            setStatusLoadingId(subject.id);
-            setMessage("");
-
-            const response = await fetch(
-                `http://127.0.0.1:5000/api/subjects/${subject.id}/status`,
-                {
-                    method: "PATCH",
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({
-                        is_active: newStatus
-                    })
-                }
-            );
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(
-                    data.message || "Unable to update subject status"
-                );
-            }
-
-            // Update local state immediately.
-            setSubjects((previousSubjects) =>
-                previousSubjects.map((item) =>
-                    item.id === subject.id
-                        ? { ...item, is_active: newStatus }
-                        : item
-                )
-            );
-
-            setMessage(
-                newStatus
-                    ? "Subject activated successfully!"
-                    : "Subject deactivated successfully!"
-            );
-
-            // Reload from backend to keep data synchronized.
-            await refreshSubjects();
-        } catch (error) {
-            setMessage(
-                error instanceof Error
-                    ? error.message
-                    : "Unable to update subject status"
-            );
-        } finally {
-            setStatusLoadingId(null);
-        }
+        );
     };
 
-    const handleRestore = async (subject: Subject) => {
+    // Restore deleted subject
+    const handleRestore = (subject: Subject) => {
         if (!canUpdate) {
             setMessage("You do not have permission to restore subjects.");
             return;
@@ -257,47 +120,26 @@ function SubjectManagement() {
             return;
         }
 
-        try {
-            const token = getToken();
+        setRestoreLoadingId(subject.id);
+        setMessage("");
 
-            if (!token) {
-                setMessage("Please login first.");
-                return;
-            }
+        restoreMutation.mutate(subject.id, {
+            onSuccess: () => {
+                setMessage("Subject restored successfully!");
+            },
+            onError: (error) => {
+                console.error("Restore subject error:", error);
 
-            setRestoreLoadingId(subject.id);
-            setMessage("");
-
-            const response = await fetch(
-                `http://127.0.0.1:5000/api/subjects/${subject.id}/restore`,
-                {
-                    method: "PATCH",
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                        "Content-Type": "application/json"
-                    }
-                }
-            );
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(
-                    data.message || "Unable to restore subject"
+                setMessage(
+                    error instanceof Error
+                        ? error.message
+                        : "Unable to restore subject"
                 );
-            }
-
-            setMessage("Subject restored successfully!");
-            await refreshSubjects();
-        } catch (error) {
-            setMessage(
-                error instanceof Error
-                    ? error.message
-                    : "Unable to restore subject"
-            );
-        } finally {
-            setRestoreLoadingId(null);
-        }
+            },
+            onSettled: () => {
+                setRestoreLoadingId(null);
+            },
+        });
     };
 
     if (!canView) {
@@ -314,15 +156,19 @@ function SubjectManagement() {
         );
     }
 
+    const displayMessage =
+        message ||
+        (error instanceof Error ? error.message : "");
+
     return (
         <div className="rounded-xl bg-white p-6 shadow">
             <h2 className="mb-5 text-2xl font-bold text-gray-800">
                 Subject Management
             </h2>
 
-            {message && (
+            {displayMessage && (
                 <p className="mb-4 rounded bg-blue-100 p-3 text-blue-800">
-                    {message}
+                    {displayMessage}
                 </p>
             )}
 
@@ -366,7 +212,11 @@ function SubjectManagement() {
                         Deleted Subjects
                     </h3>
 
-                    {deletedSubjects.length === 0 ? (
+                    {loading ? (
+                        <p className="py-4 text-gray-500">
+                            Loading deleted subjects...
+                        </p>
+                    ) : deletedSubjects.length === 0 ? (
                         <p className="rounded-lg bg-gray-50 p-4 text-gray-500">
                             No deleted subjects found.
                         </p>

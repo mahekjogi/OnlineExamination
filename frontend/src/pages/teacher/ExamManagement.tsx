@@ -1,29 +1,36 @@
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useAuth } from "../../context/AuthContext";
 
-interface Exam {
-    id: number;
-    exam_name: string;
-    subject_id: number;
-    total_questions: number;
-    total_marks: number;
-    passing_marks: number;
-    duration_minutes: number;
-    is_active: boolean;
-}
+import { useExams } from "../../hooks/exams/useExams";
+import { useAddExam } from "../../hooks/exams/useAddExam";
+import { useUpdateExam } from "../../hooks/exams/useUpdateExam";
+import { useDeleteExam } from "../../hooks/exams/useDeleteExam";
+import { useExamStatus } from "../../hooks/exams/useExamStatus";
+import { useRestoreExam } from "../../hooks/exams/useRestoreExam";
 
-interface Subject {
-    id: number;
-    subject_name: string;
-}
+import type { Exam } from "../../services/examService";
 
 function ExamManagement() {
     const { hasPermission } = useAuth();
 
-    const [exams, setExams] = useState<Exam[]>([]);
-    const [deletedExams, setDeletedExams] = useState<Exam[]>([]);
-    const [subjects, setSubjects] = useState<Subject[]>([]);
+    const canAdd = hasPermission("exams.add");
+    const canUpdate = hasPermission("exams.update");
+    const canDelete = hasPermission("exams.delete");
+
+    const {
+        exams,
+        deletedExams,
+        subjects,
+        loading,
+        error,
+    } = useExams(true, canUpdate);
+
+    const addExamMutation = useAddExam();
+    const updateExamMutation = useUpdateExam();
+    const deleteExamMutation = useDeleteExam();
+    const statusMutation = useExamStatus();
+    const restoreExamMutation = useRestoreExam();
 
     const [examName, setExamName] = useState("");
     const [subjectId, setSubjectId] = useState("");
@@ -34,125 +41,10 @@ function ExamManagement() {
 
     const [editingId, setEditingId] = useState<number | null>(null);
     const [message, setMessage] = useState("");
-    const [loading, setLoading] = useState(true);
-    const [saving, setSaving] = useState(false);
-    const [deletingId, setDeletingId] = useState<number | null>(null);
-    const [updatingStatusId, setUpdatingStatusId] = useState<number | null>(null);
-    const [restoringId, setRestoringId] = useState<number | null>(null);
 
-    const canAdd = hasPermission("exams.add");
-    const canUpdate = hasPermission("exams.update");
-    const canDelete = hasPermission("exams.delete");
-
-    const token = localStorage.getItem("access_token");
-
-    const loadData = useCallback(async () => {
-        try {
-            setLoading(true);
-
-            if (!token) {
-                setMessage("Please login first.");
-                return;
-            }
-
-            const headers = {
-                Authorization: `Bearer ${token}`,
-                "Content-Type": "application/json"
-            };
-
-            const [examResponse, subjectResponse] = await Promise.all([
-                fetch("http://127.0.0.1:5000/api/exams/", { headers }),
-                fetch("http://127.0.0.1:5000/api/subjects/", { headers })
-            ]);
-
-            const examData = await examResponse.json();
-            const subjectData = await subjectResponse.json();
-
-            if (!examResponse.ok) {
-                throw new Error(examData.message || "Unable to load exams");
-            }
-
-            if (!subjectResponse.ok) {
-                throw new Error(subjectData.message || "Unable to load subjects");
-            }
-
-            setExams(
-                Array.isArray(examData.exams)
-                    ? examData.exams
-                    : Array.isArray(examData)
-                        ? examData
-                        : []
-            );
-
-            setSubjects(
-                Array.isArray(subjectData.subjects)
-                    ? subjectData.subjects
-                    : Array.isArray(subjectData)
-                        ? subjectData
-                        : []
-            );
-
-            setMessage("");
-        } catch (error) {
-            setMessage(
-                error instanceof Error
-                    ? error.message
-                    : "Unable to load data"
-            );
-        } finally {
-            setLoading(false);
-        }
-    }, [token]);
-
-    const loadDeletedExams = useCallback(async () => {
-        try {
-            if (!token) return;
-
-            const response = await fetch(
-                "http://127.0.0.1:5000/api/exams/deleted",
-                {
-                    method: "GET",
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                        "Content-Type": "application/json"
-                    }
-                }
-            );
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(
-                    data.message || "Unable to load deleted exams"
-                );
-            }
-
-            setDeletedExams(
-                Array.isArray(data.exams)
-                    ? data.exams
-                    : Array.isArray(data)
-                        ? data
-                        : []
-            );
-        } catch (error) {
-            setMessage(
-                error instanceof Error
-                    ? error.message
-                    : "Unable to load deleted exams"
-            );
-        }
-    }, [token]);
-
-    const refreshAll = useCallback(async () => {
-        await Promise.all([
-            loadData(),
-            loadDeletedExams()
-        ]);
-    }, [loadData, loadDeletedExams]);
-
-    useEffect(() => {
-        refreshAll();
-    }, [refreshAll]);
+    const saving =
+        addExamMutation.isPending ||
+        updateExamMutation.isPending;
 
     const resetForm = () => {
         setExamName("");
@@ -164,13 +56,8 @@ function ExamManagement() {
         setEditingId(null);
     };
 
-    const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
-
-        if (!token) {
-            setMessage("Please login first.");
-            return;
-        }
 
         const selectedSubject = Number(subjectId);
         const questions = Number(totalQuestions);
@@ -200,7 +87,11 @@ function ExamManagement() {
             return;
         }
 
-        if (!Number.isFinite(passing) || passing < 0 || passing > total) {
+        if (
+            !Number.isFinite(passing) ||
+            passing < 0 ||
+            passing > total
+        ) {
             setMessage("Passing marks must be between 0 and total marks.");
             return;
         }
@@ -227,54 +118,51 @@ function ExamManagement() {
             return;
         }
 
-        try {
-            setSaving(true);
-            setMessage("");
+        const payload = {
+            exam_name: examName.trim(),
+            subject_id: selectedSubject,
+            total_questions: questions,
+            total_marks: total,
+            passing_marks: passing,
+            duration_minutes: duration,
+        };
 
-            const response = await fetch(
-                isEditing
-                    ? `http://127.0.0.1:5000/api/exams/${editingId}`
-                    : "http://127.0.0.1:5000/api/exams/",
+        setMessage("");
+
+        if (isEditing) {
+            updateExamMutation.mutate(
                 {
-                    method: isEditing ? "PUT" : "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        Authorization: `Bearer ${token}`
+                    id: editingId,
+                    payload,
+                },
+                {
+                    onSuccess: () => {
+                        resetForm();
+                        setMessage("Exam updated successfully!");
                     },
-                    body: JSON.stringify({
-                        exam_name: examName.trim(),
-                        subject_id: selectedSubject,
-                        total_questions: questions,
-                        total_marks: total,
-                        passing_marks: passing,
-                        duration_minutes: duration
-                    })
+                    onError: (error) => {
+                        setMessage(
+                            error instanceof Error
+                                ? error.message
+                                : "Unable to update exam."
+                        );
+                    },
                 }
             );
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(data.message || "Unable to save exam");
-            }
-
-            resetForm();
-
-            setMessage(
-                isEditing
-                    ? "Exam updated successfully!"
-                    : "Exam created successfully!"
-            );
-
-            await refreshAll();
-        } catch (error) {
-            setMessage(
-                error instanceof Error
-                    ? error.message
-                    : "Unable to save exam"
-            );
-        } finally {
-            setSaving(false);
+        } else {
+            addExamMutation.mutate(payload, {
+                onSuccess: () => {
+                    resetForm();
+                    setMessage("Exam created successfully!");
+                },
+                onError: (error) => {
+                    setMessage(
+                        error instanceof Error
+                            ? error.message
+                            : "Unable to create exam."
+                    );
+                },
+            });
         }
     };
 
@@ -291,50 +179,33 @@ function ExamManagement() {
         setMessage("");
     };
 
-    const handleStatusChange = async (exam: Exam) => {
-        if (!canUpdate || !token || updatingStatusId !== null) return;
+    const handleStatusChange = (exam: Exam) => {
+        if (!canUpdate || statusMutation.isPending) return;
 
-        try {
-            setUpdatingStatusId(exam.id);
-            setMessage("");
+        setMessage("");
 
-            const response = await fetch(
-                `http://127.0.0.1:5000/api/exams/${exam.id}/status`,
-                {
-                    method: "PATCH",
-                    headers: {
-                        "Content-Type": "application/json",
-                        Authorization: `Bearer ${token}`
-                    },
-                    body: JSON.stringify({
-                        is_active: !exam.is_active
-                    })
-                }
-            );
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(
-                    data.message || "Unable to update exam status"
-                );
+        statusMutation.mutate(
+            {
+                id: exam.id,
+                is_active: !exam.is_active,
+            },
+            {
+                onSuccess: () => {
+                    setMessage("Exam status updated successfully!");
+                },
+                onError: (error) => {
+                    setMessage(
+                        error instanceof Error
+                            ? error.message
+                            : "Unable to update exam status."
+                    );
+                },
             }
-
-            setMessage("Exam status updated successfully!");
-            await refreshAll();
-        } catch (error) {
-            setMessage(
-                error instanceof Error
-                    ? error.message
-                    : "Unable to update exam status"
-            );
-        } finally {
-            setUpdatingStatusId(null);
-        }
+        );
     };
 
-    const handleDelete = async (id: number) => {
-        if (!canDelete || !token || deletingId !== null) return;
+    const handleDelete = (id: number) => {
+        if (!canDelete || deleteExamMutation.isPending) return;
 
         const confirmed = window.confirm(
             "Are you sure you want to delete this exam?"
@@ -342,48 +213,28 @@ function ExamManagement() {
 
         if (!confirmed) return;
 
-        try {
-            setDeletingId(id);
-            setMessage("");
+        setMessage("");
 
-            const response = await fetch(
-                `http://127.0.0.1:5000/api/exams/${id}`,
-                {
-                    method: "DELETE",
-                    headers: {
-                        Authorization: `Bearer ${token}`
-                    }
+        deleteExamMutation.mutate(id, {
+            onSuccess: () => {
+                setMessage("Exam deleted successfully!");
+
+                if (editingId === id) {
+                    resetForm();
                 }
-            );
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(
-                    data.message || "Unable to delete exam"
+            },
+            onError: (error) => {
+                setMessage(
+                    error instanceof Error
+                        ? error.message
+                        : "Unable to delete exam."
                 );
-            }
-
-            setMessage("Exam deleted successfully!");
-
-            if (editingId === id) {
-                resetForm();
-            }
-
-            await refreshAll();
-        } catch (error) {
-            setMessage(
-                error instanceof Error
-                    ? error.message
-                    : "Unable to delete exam"
-            );
-        } finally {
-            setDeletingId(null);
-        }
+            },
+        });
     };
 
-    const handleRestore = async (exam: Exam) => {
-        if (!canUpdate || !token || restoringId !== null) return;
+    const handleRestore = (exam: Exam) => {
+        if (!canUpdate || restoreExamMutation.isPending) return;
 
         const confirmed = window.confirm(
             `Are you sure you want to restore "${exam.exam_name}"?`
@@ -391,40 +242,20 @@ function ExamManagement() {
 
         if (!confirmed) return;
 
-        try {
-            setRestoringId(exam.id);
-            setMessage("");
+        setMessage("");
 
-            const response = await fetch(
-                `http://127.0.0.1:5000/api/exams/${exam.id}/restore`,
-                {
-                    method: "PATCH",
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                        "Content-Type": "application/json"
-                    }
-                }
-            );
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(
-                    data.message || "Unable to restore exam"
+        restoreExamMutation.mutate(exam.id, {
+            onSuccess: () => {
+                setMessage("Exam restored successfully!");
+            },
+            onError: (error) => {
+                setMessage(
+                    error instanceof Error
+                        ? error.message
+                        : "Unable to restore exam."
                 );
-            }
-
-            setMessage("Exam restored successfully!");
-            await refreshAll();
-        } catch (error) {
-            setMessage(
-                error instanceof Error
-                    ? error.message
-                    : "Unable to restore exam"
-            );
-        } finally {
-            setRestoringId(null);
-        }
+            },
+        });
     };
 
     return (
@@ -439,13 +270,23 @@ function ExamManagement() {
                 </p>
             )}
 
+            {error && (
+                <p className="mb-4 rounded bg-red-100 p-3 text-red-700">
+                    {error instanceof Error
+                        ? error.message
+                        : "Unable to load exam data."}
+                </p>
+            )}
+
             {(canAdd || canUpdate) && (
                 <form
                     onSubmit={handleSubmit}
                     className="mb-8 space-y-4 rounded-lg border p-5"
                 >
                     <h3 className="text-lg font-semibold">
-                        {editingId !== null ? "Update Exam" : "Create New Exam"}
+                        {editingId !== null
+                            ? "Update Exam"
+                            : "Create New Exam"}
                     </h3>
 
                     <input
@@ -571,7 +412,9 @@ function ExamManagement() {
                                                     : "bg-red-100 text-red-700"
                                             }`}
                                         >
-                                            {exam.is_active ? "Active" : "Inactive"}
+                                            {exam.is_active
+                                                ? "Active"
+                                                : "Inactive"}
                                         </span>
                                     </div>
 
@@ -610,14 +453,15 @@ function ExamManagement() {
                                             <button
                                                 type="button"
                                                 onClick={() => handleStatusChange(exam)}
-                                                disabled={updatingStatusId !== null}
+                                                disabled={statusMutation.isPending}
                                                 className={`rounded-lg px-4 py-2 text-white disabled:opacity-50 ${
                                                     exam.is_active
                                                         ? "bg-orange-600"
                                                         : "bg-green-600"
                                                 }`}
                                             >
-                                                {updatingStatusId === exam.id
+                                                {statusMutation.isPending &&
+                                                statusMutation.variables?.id === exam.id
                                                     ? "Updating..."
                                                     : exam.is_active
                                                         ? "Deactivate"
@@ -630,10 +474,11 @@ function ExamManagement() {
                                         <button
                                             type="button"
                                             onClick={() => handleDelete(exam.id)}
-                                            disabled={deletingId !== null}
+                                            disabled={deleteExamMutation.isPending}
                                             className="rounded-lg bg-red-600 px-4 py-2 text-white disabled:opacity-50"
                                         >
-                                            {deletingId === exam.id
+                                            {deleteExamMutation.isPending &&
+                                            deleteExamMutation.variables === exam.id
                                                 ? "Deleting..."
                                                 : "Delete"}
                                         </button>
@@ -688,10 +533,11 @@ function ExamManagement() {
                                         <button
                                             type="button"
                                             onClick={() => handleRestore(exam)}
-                                            disabled={restoringId !== null}
+                                            disabled={restoreExamMutation.isPending}
                                             className="rounded-lg bg-green-600 px-4 py-2 text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
                                         >
-                                            {restoringId === exam.id
+                                            {restoreExamMutation.isPending &&
+                                            restoreExamMutation.variables === exam.id
                                                 ? "Restoring..."
                                                 : "Restore"}
                                         </button>

@@ -1,5 +1,6 @@
 
 import { useEffect, useState, type FormEvent } from "react";
+import { useUpdateSubject } from "../../hooks/subjects/useUpdateSubject";
 
 interface Subject {
     id: number;
@@ -24,10 +25,10 @@ function UpdateSubject({ subject, onUpdate, onCancel }: Props) {
     );
 
     const [message, setMessage] = useState("");
-    const [loading, setLoading] = useState(false);
 
-    // Allows names like C#, C++, C Programming and Math 101.
-    // The name must start with a letter.
+    const updateSubjectMutation = useUpdateSubject();
+
+    // Subject name validation
     const nameRegex = /^[\p{L}][\p{L}\p{N}\s&().+#-]*$/u;
 
     useEffect(() => {
@@ -36,15 +37,8 @@ function UpdateSubject({ subject, onUpdate, onCancel }: Props) {
         setMessage("");
     }, [subject]);
 
-    const handleUpdate = async (e: FormEvent<HTMLFormElement>) => {
+    const handleUpdate = (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
-
-        const token = localStorage.getItem("access_token");
-
-        if (!token) {
-            setMessage("Please login first.");
-            return;
-        }
 
         const trimmedName = name.trim();
 
@@ -60,43 +54,31 @@ function UpdateSubject({ subject, onUpdate, onCancel }: Props) {
             return;
         }
 
-        try {
-            setLoading(true);
-            setMessage("");
+        setMessage("");
 
-            const response = await fetch(
-                `http://127.0.0.1:5000/api/subjects/${subject.id}`,
-                {
-                    method: "PUT",
-                    headers: {
-                        "Content-Type": "application/json",
-                        Authorization: `Bearer ${token}`
-                    },
-                    body: JSON.stringify({
-                        subject_name: trimmedName,
-                        description: description.trim()
-                    })
+        updateSubjectMutation.mutate(
+            {
+                id: subject.id,
+                payload: {
+                    subject_name: trimmedName,
+                    description: description.trim()
                 }
-            );
+            },
+            {
+                onSuccess: () => {
+                    onUpdate();
+                },
+                onError: (error) => {
+                    console.error("Update subject error:", error);
 
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(
-                    data.message || "Unable to update subject"
-                );
+                    setMessage(
+                        error instanceof Error
+                            ? error.message
+                            : "Unable to update subject"
+                    );
+                }
             }
-
-            onUpdate();
-        } catch (error) {
-            setMessage(
-                error instanceof Error
-                    ? error.message
-                    : "Unable to update subject"
-            );
-        } finally {
-            setLoading(false);
-        }
+        );
     };
 
     return (
@@ -153,16 +135,18 @@ function UpdateSubject({ subject, onUpdate, onCancel }: Props) {
 
             <button
                 type="submit"
-                disabled={loading}
+                disabled={updateSubjectMutation.isPending}
                 className="rounded-lg bg-blue-600 px-6 py-3 text-white hover:bg-blue-700 disabled:opacity-50"
             >
-                {loading ? "Updating..." : "Update Subject"}
+                {updateSubjectMutation.isPending
+                    ? "Updating..."
+                    : "Update Subject"}
             </button>
 
             <button
                 type="button"
                 onClick={onCancel}
-                disabled={loading}
+                disabled={updateSubjectMutation.isPending}
                 className="ml-3 rounded-lg bg-gray-500 px-6 py-3 text-white hover:bg-gray-600"
             >
                 Cancel
