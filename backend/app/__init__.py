@@ -2,7 +2,9 @@
 from flask import Flask
 from config import Config
 from dotenv import load_dotenv
+
 load_dotenv()
+
 from app.extensions import db, migrate, bcrypt, jwt, cors
 
 
@@ -19,17 +21,22 @@ def create_app():
     bcrypt.init_app(app)
     jwt.init_app(app)
 
+    # Initialize CORS
     cors.init_app(
         app,
         resources={
             r"/api/*": {
                 "origins": [
                     "http://localhost:5173",
-                    "http://127.0.0.1:5173"
+                    "http://127.0.0.1:5173",
+                    "http://localhost:5174",
+                    "http://127.0.0.1:5174"
                 ]
             }
         },
-        supports_credentials=True
+        supports_credentials=True,
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Authorization"]
     )
 
     # Import Models
