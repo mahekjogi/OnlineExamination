@@ -23,13 +23,6 @@ role_bp = Blueprint(
 # --------------------------------------------------
 
 def has_letter(value):
-    """
-    Check whether the given string contains at least
-    one Unicode letter.
-
-    Supports English, Gujarati and other languages.
-    Numbers and symbols alone are not accepted.
-    """
 
     if not isinstance(value, str):
         return False
@@ -167,11 +160,10 @@ def create_role():
             "message": "Role name cannot exceed 50 characters"
         }), 400
 
-    # Role name must contain at least one letter.
     if not has_letter(name):
         return jsonify({
             "success": False,
-            "message": "Role name must contain at least one letter. Numbers only are not allowed."
+            "message": "Role name must contain at least one letter"
         }), 400
 
     description = data.get("description")
@@ -184,12 +176,10 @@ def create_role():
 
     description = description.strip() if description else None
 
-    # Description is optional, but if provided,
-    # it must contain at least one letter.
     if description and not has_letter(description):
         return jsonify({
             "success": False,
-            "message": "Description must contain at least one letter. Numbers only are not allowed."
+            "message": "Description must contain at least one letter"
         }), 400
 
     if description and len(description) > 255:
@@ -290,11 +280,10 @@ def update_role(role_id):
                 "message": "Role name cannot exceed 50 characters"
             }), 400
 
-        # Role name must contain at least one letter.
         if not has_letter(name):
             return jsonify({
                 "success": False,
-                "message": "Role name must contain at least one letter. Numbers only are not allowed."
+                "message": "Role name must contain at least one letter"
             }), 400
 
         existing_role = Role.query.filter(
@@ -323,12 +312,10 @@ def update_role(role_id):
 
         description = description.strip() if description else None
 
-        # Description is optional, but if provided,
-        # it must contain at least one letter.
         if description and not has_letter(description):
             return jsonify({
                 "success": False,
-                "message": "Description must contain at least one letter. Numbers only are not allowed."
+                "message": "Description must contain at least one letter"
             }), 400
 
         if description and len(description) > 255:
@@ -356,6 +343,70 @@ def update_role(role_id):
         return jsonify({
             "success": False,
             "message": "Unable to update role"
+        }), 500
+
+
+# --------------------------------------------------
+# ACTIVATE / DEACTIVATE ROLE
+# --------------------------------------------------
+
+@role_bp.route("/<int:role_id>/status", methods=["PATCH"])
+@permission_required("roles", "update")
+def toggle_role_status(role_id):
+
+    role = Role.query.filter_by(
+        id=role_id,
+        is_deleted=False
+    ).first()
+
+    if not role:
+        return jsonify({
+            "success": False,
+            "message": "Role not found"
+        }), 404
+
+    if role.is_system:
+        return jsonify({
+            "success": False,
+            "message": "System roles cannot be deactivated"
+        }), 403
+
+    data, error = get_request_data()
+
+    if error:
+        return error
+
+    is_active = data.get("is_active")
+
+    if not isinstance(is_active, bool):
+        return jsonify({
+            "success": False,
+            "message": "is_active must be true or false"
+        }), 400
+
+    try:
+
+        role.is_active = is_active
+
+        db.session.commit()
+
+        return jsonify({
+            "success": True,
+            "message": (
+                "Role activated successfully"
+                if is_active
+                else "Role deactivated successfully"
+            ),
+            "role": role.to_dict()
+        }), 200
+
+    except SQLAlchemyError:
+
+        db.session.rollback()
+
+        return jsonify({
+            "success": False,
+            "message": "Unable to update role status"
         }), 500
 
 
